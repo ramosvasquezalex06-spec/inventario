@@ -1,51 +1,31 @@
-/* Punto Audio v20: caché de la interfaz y de las librerías, sin almacenar respuestas de Supabase. */
-var C="inventario-v20";
-var LIBS=[
- "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js",
- "https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"
-];
-var F=["./","./index.html","./manifest.webmanifest","./icons/icon-192.png","./icons/icon-512.png","./icons/icon-maskable-512.png","./assets/marca.png","./assets/cabecera.png"];
+/* Punto Audio: caché de la app para trabajar sin internet. Nunca guarda respuestas de Supabase.
+   Al publicar cambios, sube el número de VERSION. */
+var VERSION='pa-26';
+var FILES=['./','index.html','styles.css','app.js','escaner.js','protecciones.js','negocio.js','sync.js','theme.js','manifest.webmanifest','vendor/supabase.js','vendor/barcode-detector.js','vendor/zxing_reader.wasm','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png','assets/marca.webp'];
 
-function cacheLib(c,url){
- return fetch(new Request(url,{mode:"no-cors"})).then(function(r){
-  if(r.ok||r.type==="opaque")return c.put(url,r);
- }).catch(function(){});
-}
-
-self.addEventListener("install",function(e){
- e.waitUntil(caches.open(C).then(function(c){
-  return c.addAll(F).then(function(){
-   return Promise.all(LIBS.map(function(url){return cacheLib(c,url)}));
-  });
+self.addEventListener('install',function(e){
+ e.waitUntil(caches.open(VERSION).then(function(c){
+  return c.addAll(FILES.map(function(f){return new Request(f,{cache:'reload'})}));
  }).then(function(){return self.skipWaiting()}));
 });
-
-self.addEventListener("activate",function(e){
+self.addEventListener('activate',function(e){
  e.waitUntil(caches.keys().then(function(keys){
-  return Promise.all(keys.filter(function(n){return n!==C&&/^inventario-v\d+$/.test(n)}).map(function(n){return caches.delete(n)}));
+  return Promise.all(keys.filter(function(n){return n!==VERSION&&/^(inventario-v|pa-)\d+$/.test(n)}).map(function(n){return caches.delete(n)}));
  }).then(function(){return self.clients.claim()}));
 });
-
-self.addEventListener("fetch",function(e){
- if(e.request.method!=="GET")return;
- var u=new URL(e.request.url);
- if(LIBS.indexOf(e.request.url)>=0){
-  e.respondWith(caches.open(C).then(function(c){
-   return c.match(e.request.url).then(function(m){return m||fetch(e.request).then(function(r){if(r.ok||r.type==="opaque")c.put(e.request.url,r.clone());return r})});
-  }));
-  return;
- }
- if(u.origin!==self.location.origin)return;
- e.respondWith(caches.open(C).then(function(c){
-  return fetch(e.request).then(function(r){
-   if(r.ok)c.put(e.request,r.clone());
-   return r;
-  }).catch(function(){
-   return c.match(e.request).then(function(m){
-    if(m)return m;
-    if(e.request.mode==="navigate")return c.match("./index.html").then(function(page){return page||Response.error()});
-    return Response.error();
-   });
+// Primero la red (con límite de 3 s) y, si no responde, la copia guardada.
+self.addEventListener('fetch',function(e){
+ var req=e.request;
+ if(req.method!=='GET'||new URL(req.url).origin!==self.location.origin)return;
+ e.respondWith(caches.open(VERSION).then(function(cache){
+  var network=fetch(req,{cache:'no-cache'}).then(function(r){if(r.ok)cache.put(req,r.clone());return r});
+  e.waitUntil(network.catch(function(){}));
+  function saved(){return cache.match(req,{ignoreSearch:true}).then(function(m){return m||(req.mode==='navigate'?cache.match('index.html'):undefined)})}
+  return new Promise(function(resolve){
+   var done=false;
+   function answer(r){if(!done){done=true;resolve(r)}}
+   var timer=setTimeout(function(){saved().then(function(m){if(m)answer(m)})},3000);
+   network.then(function(r){clearTimeout(timer);answer(r)},function(){clearTimeout(timer);saved().then(function(m){answer(m||Response.error())})});
   });
  }));
 });
